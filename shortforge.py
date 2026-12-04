@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Draft and render vertical clips offline from a local video and SRT."""
 import argparse
+import errno
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -14,7 +15,7 @@ import tempfile
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 
 SRT_STAMP = r"([0-9]{2,}):([0-5][0-9]):([0-5][0-9]),([0-9]{3})"
-TIMING = re.compile(rf"{SRT_STAMP}\s+-->\s+{SRT_STAMP}(?:\s+.*)?")
+TIMING = re.compile(rf"{SRT_STAMP}[ \t]*-->[ \t]*{SRT_STAMP}(?:\s+.*)?")
 FORMATS = "mov,matroska,avi,mpegts,mpeg,flv,ogg"
 MARKUP = re.compile(r"</?[A-Za-z][^>]*>|\{\\[^}]*\}")
 
@@ -201,6 +202,35 @@ def clip_srt(cues, start, end):
                      for i, (a, b, body) in enumerate(selected, 1))
 
 
+def publish(encoded, output):
+    # On a filesystem with hard links the complete file appears atomically.
+    try:
+        os.link(encoded, output)
+        return
+    except OSError as exc:
+        # Filesystems without a link operation may return EPERM rather than
+        # ENOTSUP. The fallback still requires permission to create the file.
+        unsupported = (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS)
+        if exc.errno not in unsupported and getattr(exc, "winerror", None) not in (1, 50):
+            raise
+
+    # "xb" won't replace a file or symlink, including one created since our
+    # initial output check. The name is visible during this fallback copy.
+    created = None
+    try:
+        with encoded.open("rb") as src, output.open("xb") as dst:
+            created = os.fstat(dst.fileno())
+            shutil.copyfileobj(src, dst)
+    except BaseException:
+        if created is not None:
+            try:
+                if os.path.samestat(created, output.lstat()):
+                    output.unlink()
+            except FileNotFoundError:
+                pass
+        raise
+
+
 def render(args):
     if not 0 < args.end - args.start <= 180000:
         raise ValueError("end must follow start and duration must not exceed 180 seconds")
@@ -239,7 +269,7 @@ def render(args):
                  "-threads", "4", "-preset", "fast", "-pix_fmt", "yuv420p",
                  "-c:a", "aac", "-movflags", "+faststart", "clip.mp4"],
                 cwd=work, timeout=900)
-        os.link(work / "clip.mp4", output)  # Atomic no-overwrite publication.
+        publish(work / "clip.mp4", output)
     print(output)
     return 0
 
