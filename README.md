@@ -38,8 +38,11 @@ The command returns fewer clips if suitable ranges are unavailable or overlap.
 - `--layout crop` fills the frame with a center crop; it does not track faces.
 - `--srt` clips and retimes captions for the selected range. Without it, no
   captions are added. Cuts follow the source's frame granularity.
-- An existing output is never overwritten. The prototype is a CLI; there is
-  no timeline editor, built-in transcription or auto-upload.
+- An existing output is never overwritten. On drives without hard links, the
+  file is copied into place after encoding; wait for the command to finish
+  before opening it.
+- The prototype is a CLI; there is no timeline editor, built-in transcription
+  or auto-upload.
 - Examples and tests use synthetic assets only.
 
 ## Support
